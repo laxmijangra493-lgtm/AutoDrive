@@ -1,3 +1,7 @@
+<img width="1800" height="1800" alt="image" src="https://github.com/user-attachments/assets/8266fc3c-32b8-4b0e-91b1-27c838beaae1" />
+
+
+
 # Self-Driving Stage-2 WebApp 
 
 A FastAPI + WebSocket web application that streams a real-time reinforcement learning driving simulation to a browser canvas and lets you control playback, speed, exploration temperature, and greedy mode.
