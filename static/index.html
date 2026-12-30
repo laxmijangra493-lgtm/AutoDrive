@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoDrive Stage-2 | Top-Down Highway AI</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: rgba(15, 23, 42, 0.84);
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --accent-2: #38bdf8;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+
+    #gameCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      gap: 12px;
+      z-index: 10;
+    }
+
+    .card {
+      pointer-events: auto;
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, auto);
+      gap: 18px;
+      align-items: center;
+    }
+
+    .stat-label {
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .stat-val {
+      font-size: 20px;
+      font-weight: 800;
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .accent { color: var(--accent); }
+    .blue { color: var(--accent-2); }
+    .warn { color: var(--warn); }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    button {
+      background: rgba(30, 41, 59, 0.92);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover { background: rgba(51, 65, 85, 0.95); border-color: rgba(255,255,255,0.3); }
+    button:active { transform: scale(0.96); }
+    button.active {
+      background: rgba(34, 197, 94, 0.22);
+      border-color: var(--accent);
+      color: #86efac;
+    }
+
+    .brain-panel {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      width: 256px;
+      z-index: 10;
+    }
+
+    .brain-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .bar-row { margin-bottom: 7px; }
+    .bar-row:last-child { margin-bottom: 0; }
+    .bar-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      margin-bottom: 3px;
+      font-variant-numeric: tabular-nums;
+    }
+    .bar-track {
+      height: 7px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.08);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #16a34a, #4ade80);
+      transition: width 0.08s linear;
+    }
+    .bar-fill.selected {
+      background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+    }
+
+    .status-pill {
+      position: fixed;
+      top: 86px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      z-index: 10;
+    }
+    .status-pill.crash {
+      opacity: 1;
+      background: rgba(239, 68, 68, 0.92);
+      box-shadow: 0 0 24px rgba(239, 68, 68, 0.5);
+    }
+    .status-pill.level {
+      opacity: 1;
+      background: rgba(34, 197, 94, 0.94);
+      color: #052e16;
+      box-shadow: 0 0 24px rgba(34, 197, 94, 0.55);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <div class="hud">
+    <div class="card stats-grid">
+      <div>
+        <div class="stat-label">Level</div>
+        <div class="stat-val accent" id="valLevel">1</div>
+      </div>
+      <div>
+        <div class="stat-label">Max Level</div>
+        <div class="stat-val blue" id="valMaxLevel">1</div>
+      </div>
+      <div>
+        <div class="stat-label">Speed</div>
+        <div class="stat-val" id="valSpeed">0 km/h</div>
+      </div>
+      <div>
+        <div class="stat-label">Reward</div>
+        <div class="stat-val warn" id="valReward">0.0</div>
+      </div>
+    </div>
+
+    <div class="card controls">
+      <button id="btnPlay" class="active">⏸ Pause</button>
+      <button id="btnReset">↻ Reset</button>
+      <button id="btnRays" class="active">Rays: ON</button>
+      <button id="btnGreedy">Mode: Explore</button>
+      <button id="btnSpeed">Speed: 1x</button>
+    </div>
+  </div>
+
+  <div id="statusPill" class="status-pill"></div>
+
+  <div class="card brain-panel">
+    <div class="brain-title">
+      <span>Value Net Policy</span>
+      <span id="crashCounter">Obs: 0 | Wall: 0</span>
+    </div>
+    <div id="probBars"></div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      canvas.style.width = window.innerWidth + "px";
+      canvas.style.height = window.innerHeight + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    let state = null;
+    let showRays = true;
+    let greedy = false;
+    let speedMult = 1;
+    const speedOptions = [1, 2, 4];
+    let bannerUntil = 0;
+    let bannerType = "";
+    let bannerText = "";
+    let ws = null;
+
+    function connectWS() {
+      const wsProtocol = location.protocol === "https:" ? "wss://" : "ws://";
+      ws = new WebSocket(wsProtocol + location.host + "/ws");
+
+      ws.onmessage = (event) => {
+        const nextState = JSON.parse(event.data);
+        if (nextState.crashedFlash) {
+          bannerType = "crash";
+          bannerText = `CRASHED (${nextState.lastCrash || "obstacle"})`;
+          bannerUntil = performance.now() + 900;
+        } else if (nextState.levelFlash) {
+          bannerType = "level";
+          bannerText = `LEVEL ${nextState.level} REACHED!`;
+          bannerUntil = performance.now() + 900;
+        }
+        state = nextState;
+        updateHUD(state);
+      };
+
+      ws.onclose = () => {
+        setTimeout(connectWS, 1000);
+      };
+    }
+    connectWS();
+
+    function sendCmd(obj) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(obj));
+      }
+    }
+
+    document.getElementById("btnPlay").onclick = () => sendCmd({ cmd: "toggle_run" });
+    document.getElementById("btnReset").onclick = () => sendCmd({ cmd: "reset", level: 1 });
+    document.getElementById("btnRays").onclick = (e) => {
+      showRays = !showRays;
+      e.target.textContent = showRays ? "Rays: ON" : "Rays: OFF";
+      e.target.classList.toggle("active", showRays);
+    };
+    document.getElementById("btnGreedy").onclick = (e) => {
+      greedy = !greedy;
+      sendCmd({ cmd: "set_greedy", value: greedy });
+      e.target.textContent = greedy ? "Mode: Best" : "Mode: Explore";
+      e.target.classList.toggle("active", greedy);
+    };
+    document.getElementById("btnSpeed").onclick = (e) => {
+      const nextIdx = (speedOptions.indexOf(speedMult) + 1) % speedOptions.length;
+      speedMult = speedOptions[nextIdx];
+      sendCmd({ cmd: "set_speed", value: speedMult });
+      e.target.textContent = `Speed: ${speedMult}x`;
+    };
+
+    function updateHUD(s) {
+      document.getElementById("valLevel").textContent = s.level;
+      document.getElementById("valMaxLevel").textContent = s.maxLevel;
+      document.getElementById("valSpeed").textContent = Math.round((s.car.speed || 0) * 5.5) + " km/h";
+      document.getElementById("valReward").textContent = Number(s.totalReward || 0).toFixed(1);
+      document.getElementById("btnPlay").textContent = s.running ? "⏸ Pause" : "▶ Play";
+      document.getElementById("btnPlay").classList.toggle("active", !!s.running);
+
+      const crashes = s.crashes || { obstacle: 0, wall: 0 };
+      document.getElementById("crashCounter").textContent = `Obs: ${crashes.obstacle} | Wall: ${crashes.wall}`;
+
+      const pill = document.getElementById("statusPill");
+      if (performance.now() < bannerUntil && bannerType) {
+        pill.className = `status-pill ${bannerType}`;
+        pill.textContent = bannerText;
+      } else {
+        pill.className = "status-pill";
+      }
+
+      const names = s.actionNames || [];
+      const container = document.getElementById("probBars");
+      if (container.children.length !== names.length) {
+        container.innerHTML = names.map((name, i) => `
+          <div class="bar-row">
+            <div class="bar-meta">
+              <span>${name}</span>
+              <span id="probPct${i}">0%</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" id="probFill${i}"></div></div>
+          </div>
+        `).join("");
+      }
+
+      (s.probs || []).forEach((p, i) => {
+        const pct = Math.max(0, Math.min(100, Math.round((Number(p) || 0) * 100)));
+        const pctEl = document.getElementById(`probPct${i}`);
+        const fillEl = document.getElementById(`probFill${i}`);
+        if (pctEl && fillEl) {
+          pctEl.textContent = pct + "%";
+          fillEl.style.width = pct + "%";
+          fillEl.classList.toggle("selected", i === s.car.action);
+        }
+      });
+    }
+
+    function roundRect(x, y, w, h, r) {
+      const radius = Math.max(0, Math.min(r, Math.min(w, h) * 0.5));
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.arcTo(x + w, y, x + w, y + h, radius);
+      ctx.arcTo(x + w, y + h, x, y + h, radius);
+      ctx.arcTo(x, y + h, x, y, radius);
+      ctx.arcTo(x, y, x + w, y, radius);
+      ctx.closePath();
+    }
+
+    function drawPlayerCar(x, y, w, h, tiltAngle) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(tiltAngle);
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+      roundRect(-w * 0.5 + 3, -h * 0.5 + 5, w, h, w * 0.34);
+      ctx.fill();
+
+      const beam = ctx.createLinearGradient(0, -h * 0.5, 0, -h * 2.4);
+      beam.addColorStop(0, "rgba(254, 249, 195, 0.36)");
+      beam.addColorStop(1, "rgba(254, 249, 195, 0)");
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.32, -h * 0.46);
+      ctx.lineTo(-w * 0.72, -h * 2.3);
+      ctx.lineTo(w * 0.72, -h * 2.3);
+      ctx.lineTo(w * 0.32, -h * 0.46);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#2b8a82";
+      ctx.beginPath();
+      ctx.ellipse(-w * 0.55, -h * 0.14, w * 0.14, h * 0.04, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(w * 0.55, -h * 0.14, w * 0.14, h * 0.04, 0.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#19b85f";
+      roundRect(-w * 0.5, -h * 0.5, w, h, w * 0.34);
+      ctx.fill();
+
+      ctx.fillStyle = "#29d36f";
+      roundRect(-w * 0.42, -h * 0.45, w * 0.84, h * 0.9, w * 0.28);
+      ctx.fill();
+
+      ctx.fillStyle = "#1fa15c";
+      ctx.fillRect(-w * 0.14, -h * 0.48, w * 0.28, h * 0.22);
+
+      ctx.fillStyle = "#46494b";
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.34, -h * 0.26);
+      ctx.quadraticCurveTo(0, -h * 0.31, w * 0.34, -h * 0.26);
+      ctx.lineTo(w * 0.29, -h * 0.12);
+      ctx.quadraticCurveTo(0, -h * 0.15, -w * 0.29, -h * 0.12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#080b0c";
+      roundRect(-w * 0.29, -h * 0.07, w * 0.58, h * 0.26, w * 0.06);
+      ctx.fill();
+
+      ctx.fillStyle = "#46494b";
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.29, h * 0.28);
+      ctx.quadraticCurveTo(0, h * 0.26, w * 0.29, h * 0.28);
+      ctx.lineTo(w * 0.32, h * 0.41);
+      ctx.quadraticCurveTo(0, h * 0.44, -w * 0.32, h * 0.41);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#1c9c56";
+      ctx.beginPath();
+      ctx.ellipse(0, h * 0.22, w * 0.035, h * 0.025, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#c026d3";
+      ctx.fillRect(-w * 0.33, h * 0.47, w * 0.16, h * 0.03);
+      ctx.fillRect(w * 0.17, h * 0.47, w * 0.16, h * 0.03);
+
+      ctx.restore();
+    }
+
+    function drawObstacle(obs, sx, sy, scale) {
+      const w = obs.w * scale;
+      const h = obs.h * scale * (obs.type === "bus" ? 1.55 : obs.type === "truck" ? 1.45 : 1.0);
+
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      ctx.fillStyle = "rgba(0,0,0,0.4)";
+      roundRect(-w * 0.5 + 3, -h * 0.5 + 4, w, h, 6);
+      ctx.fill();
+
+      if (obs.type === "bus") {
+        ctx.fillStyle = obs.color;
+        roundRect(-w * 0.5, -h * 0.5, w, h, 7);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.22)";
+        roundRect(-w * 0.42, -h * 0.43, w * 0.84, h * 0.86, 4);
+        ctx.fill();
+        ctx.fillStyle = "#e2e8f0";
+        roundRect(-w * 0.26, -h * 0.22, w * 0.52, h * 0.14, 3);
+        ctx.fill();
+        roundRect(-w * 0.26, h * 0.08, w * 0.52, h * 0.14, 3);
+        ctx.fill();
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(-w * 0.42, -h * 0.48, w * 0.84, h * 0.07);
+        ctx.fillRect(-w * 0.42, h * 0.42, w * 0.84, h * 0.05);
+      } else if (obs.type === "truck") {
+        ctx.fillStyle = "#e2e8f0";
+        roundRect(-w * 0.48, -h * 0.2, w * 0.96, h * 0.7, 4);
+        ctx.fill();
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-w * 0.42, -h * 0.15, w * 0.84, h * 0.6);
+        ctx.fillStyle = obs.color;
+        roundRect(-w * 0.44, -h * 0.5, w * 0.88, h * 0.26, 6);
+        ctx.fill();
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(-w * 0.36, -h * 0.46, w * 0.72, h * 0.08);
+      } else {
+        ctx.fillStyle = obs.color;
+        roundRect(-w * 0.5, -h * 0.5, w, h, w * 0.28);
+        ctx.fill();
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(-w * 0.36, -h * 0.26, w * 0.72, h * 0.14);
+        ctx.fillRect(-w * 0.34, h * 0.14, w * 0.68, h * 0.12);
+        ctx.fillStyle = "rgba(255,255,255,0.22)";
+        roundRect(-w * 0.32, -h * 0.1, w * 0.64, h * 0.22, 4);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = "#ef4444";
+      ctx.fillRect(-w * 0.36, h * 0.46, w * 0.18, 3);
+      ctx.fillRect(w * 0.18, h * 0.46, w * 0.18, 3);
+
+      ctx.restore();
+    }
+
+    function render() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      ctx.save();
+      ctx.clearRect(0, 0, vw, vh);
+
+      ctx.fillStyle = "#14532d";
+      ctx.fillRect(0, 0, vw, vh);
+
+      if (!state) {
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "600 18px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Connecting to Self-Driving AI backend...", vw / 2, vh / 2);
+        ctx.restore();
+        requestAnimationFrame(render);
+        return;
+      }
+
+      const roadHalf = state.roadHalfWidth || 200;
+      const scale = Math.min(1.45, Math.max(0.85, (vw * 0.46) / (roadHalf * 2)));
+      const centerX = vw * 0.5;
+      const carScreenY = vh * 0.74;
+      const camY = state.car.y;
+
+      const worldToScreenX = (wx) => centerX + wx * scale;
+      const worldToScreenY = (wy) => carScreenY - (wy - camY) * scale;
+
+      const roadW = roadHalf * 2 * scale;
+      const roadLeft = centerX - roadW * 0.5;
+
+      ctx.fillStyle = "#166534";
+      ctx.fillRect(roadLeft - 38 * scale, 0, 38 * scale, vh);
+      ctx.fillRect(roadLeft + roadW, 0, 38 * scale, vh);
+
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(roadLeft, 0, roadW, vh);
+
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(roadLeft, 0, 12 * scale, vh);
+      ctx.fillRect(roadLeft + roadW - 12 * scale, 0, 12 * scale, vh);
+
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(roadLeft + 10 * scale, 0, 3 * scale, vh);
+      ctx.fillRect(roadLeft + roadW - 13 * scale, 0, 3 * scale, vh);
+
+      const dashPeriod = 80;
+      const offset = ((camY % dashPeriod) + dashPeriod) % dashPeriod;
+      ctx.strokeStyle = "rgba(241, 245, 249, 0.55)";
+      ctx.lineWidth = 3 * scale;
+      for (const laneFrac of [-0.5, 0, 0.5]) {
+        const lx = centerX + laneFrac * roadW * 0.5;
+        ctx.beginPath();
+        for (let y = -dashPeriod; y < vh + dashPeriod; y += dashPeriod) {
+          const sy = y + offset * scale;
+          ctx.moveTo(lx, sy);
+          ctx.lineTo(lx, sy + 36 * scale);
+        }
+        ctx.stroke();
+      }
+
+      const treeSpacing = 170;
+      const treeOffset = ((camY % treeSpacing) + treeSpacing) % treeSpacing;
+      for (let ty = -treeSpacing; ty < vh + treeSpacing; ty += treeSpacing) {
+        const sy = ty + treeOffset * scale;
+        for (const side of [-1, 1]) {
+          const tx = centerX + side * (roadW * 0.5 + 78 * scale);
+          ctx.fillStyle = "rgba(0,0,0,0.28)";
+          ctx.beginPath();
+          ctx.arc(tx + 4, sy + 5, 22 * scale, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#15803d";
+          ctx.beginPath();
+          ctx.arc(tx, sy, 22 * scale, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#22c55e";
+          ctx.beginPath();
+          ctx.arc(tx - 4, sy - 4, 11 * scale, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      const targetSY = worldToScreenY(state.targetY);
+      if (targetSY > -80 && targetSY < vh + 80) {
+        const sq = 16 * scale;
+        for (let x = roadLeft + 12 * scale; x < roadLeft + roadW - 12 * scale; x += sq) {
+          const idx = Math.floor((x - roadLeft) / sq);
+          ctx.fillStyle = idx % 2 === 0 ? "#f8fafc" : "#0f172a";
+          ctx.fillRect(x, targetSY - 12 * scale, sq, 12 * scale);
+          ctx.fillStyle = idx % 2 === 1 ? "#f8fafc" : "#0f172a";
+          ctx.fillRect(x, targetSY, sq, 12 * scale);
+        }
+        ctx.fillStyle = "#4ade80";
+        ctx.font = `800 ${Math.round(14 * scale)}px Inter, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.fillText(`LEVEL ${state.level} TARGET`, centerX, targetSY - 18 * scale);
+      }
+
+      if (showRays && Array.isArray(state.rays) && state.rays.length) {
+        const cx = worldToScreenX(state.car.x);
+        const cy = carScreenY;
+        const n = state.rays.length;
+        state.rays.forEach((r, i) => {
+          const ang = -Math.PI / 4 + (Math.PI / 2) * (i / Math.max(1, n - 1));
+          const dist = r * state.lookahead * scale;
+          const ex = cx + Math.sin(ang) * dist;
+          const ey = cy - Math.cos(ang) * dist;
+          ctx.strokeStyle = r < 0.45 ? "rgba(239,68,68,0.75)" : "rgba(56,189,248,0.42)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+
+          ctx.fillStyle = r < 0.45 ? "#ef4444" : "#38bdf8";
+          ctx.beginPath();
+          ctx.arc(ex, ey, 3, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+
+      for (const obs of (state.obstacles || [])) {
+        const sx = worldToScreenX(obs.x);
+        const sy = worldToScreenY(obs.y);
+        if (sy > -140 && sy < vh + 140) {
+          drawObstacle(obs, sx, sy, scale);
+        }
+      }
+
+      const carSX = worldToScreenX(state.car.x);
+      const tilt = Math.max(-0.22, Math.min(0.22, (state.car.desiredX - state.car.x) * 0.004));
+      drawPlayerCar(carSX, carScreenY, state.car.w * scale * 1.15, state.car.h * scale * 1.15, tilt);
+
+      ctx.restore();
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
